@@ -14,10 +14,13 @@ import cl.duoc.ms_barriodigital_requests.client.CatalogClient;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -60,14 +63,7 @@ public class SolicitudServiceImpl implements SolicitudService {
                 LocalDateTime.now().toString()));
 
         // Evento para Kafka (streaming/auditoría)
-        kafkaPublisher.publicar(new SolicitudKafkaEvent(
-                saved.getId(),
-                "SOLICITUD_CREADA",
-                saved.getDireccion(), // comunaId — usa dirección por ahora
-                saved.getTipoTramite(),
-                saved.getDescripcion(),
-                saved.getEstado().name(),
-                LocalDateTime.now().toString()));
+        kafkaPublisher.publicar(crearEventoKafka(saved, "SOLICITUD_CREADA"));
 
         return mapToDTO(saved);
     }
@@ -123,16 +119,37 @@ public class SolicitudServiceImpl implements SolicitudService {
                 LocalDateTime.now().toString()));
 
         // Evento para Kafka (streaming/auditoría)
-        kafkaPublisher.publicar(new SolicitudKafkaEvent(
-                updated.getId(),
-                "SOLICITUD_ACTUALIZADA",
-                updated.getDireccion(),
-                updated.getTipoTramite(),
-                updated.getDescripcion(),
-                updated.getEstado().name(),
-                LocalDateTime.now().toString()));
+        kafkaPublisher.publicar(crearEventoKafka(updated, "SOLICITUD_ACTUALIZADA"));
 
         return mapToDTO(updated);
+    }
+
+    private SolicitudKafkaEvent crearEventoKafka(SolicitudModel model, String eventType) {
+        return SolicitudKafkaEvent.builder()
+                .eventId(UUID.randomUUID().toString())
+                .eventType(eventType)
+                .correlationId(obtenerCorrelationId())
+                .source("ms-barriodigital-requests")
+                .version(1)
+                .id(model.getId())
+                .tipo(eventType)
+                .comunaId(model.getDireccion()) // usa dirección por ahora
+                .titulo(model.getTipoTramite())
+                .descripcion(model.getDescripcion())
+                .estado(model.getEstado().name())
+                .timestamp(LocalDateTime.now().toString())
+                .build();
+    }
+
+    // Usa el X-Correlation-Id de la petición si viene; si no, crea uno nuevo
+    private String obtenerCorrelationId() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            String header = attrs.getRequest().getHeader("X-Correlation-Id");
+            if (header != null && !header.isBlank()) {
+                return header;
+            }
+        }
+        return UUID.randomUUID().toString();
     }
 
     private SolicitudDTO mapToDTO(SolicitudModel model) {
